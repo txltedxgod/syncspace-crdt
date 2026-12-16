@@ -21,7 +21,7 @@ room.engine.applyOperation({
     height: 140,
     fill: '#fef08a',
     stroke: '#eab308',
-    text: '🚀 Welcome to SyncSpace!\nReal-time CRDT Canvas',
+    text: 'Welcome to SyncSpace\nReal-time CRDT Canvas',
     zIndex: 1,
   },
 });
@@ -38,13 +38,14 @@ room.engine.applyOperation({
     height: 140,
     fill: '#3b82f6',
     stroke: '#1d4ed8',
-    text: '⚡ Conflict-Free Replicated Data Types',
+    text: 'Conflict-Free Replicated Data Types',
     zIndex: 2,
   },
 });
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/' || req.url === '/index.html') {
+  const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  if (pathname === '/' || pathname === '/index.html') {
     const filePath = path.join(__dirname, '../../src/client/index.html');
     fs.readFile(filePath, 'utf8', (err, data) => {
       if (err) {
@@ -52,10 +53,10 @@ const server = http.createServer((req, res) => {
         res.end('Error loading dashboard');
         return;
       }
-      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(data);
     });
-  } else if (req.url === '/health') {
+  } else if (pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({

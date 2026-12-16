@@ -1,62 +1,446 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SyncSpace — Collaborative CRDT Infinite Canvas</title>
+    <title>SyncSpace — Collaborative CRDT Whiteboard</title>
     <style>
         :root {
+            --ease: cubic-bezier(.22, 1, .36, 1);
+            --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        [data-theme="light"] {
+            --bg: #f8fafc;
+            --panel: #ffffff;
+            --panel-hover: #f1f5f9;
+            --border: #e2e8f0;
+            --grid: #e8edf3;
+            --accent: #0f172a;
+            --accent-contrast: #ffffff;
+            --selection: #2563eb;
+            --text: #0f172a;
+            --text-dim: #64748b;
+            --danger: #b91c1c;
+            --danger-soft: rgba(185, 28, 28, 0.08);
+            --skeleton: #e2e8f0;
+            --skeleton-shine: #f1f5f9;
+            --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+        }
+        [data-theme="dark"] {
             --bg: #0d1117;
             --panel: #161b22;
+            --panel-hover: #21262d;
             --border: #30363d;
-            --accent: #58a6ff;
+            --grid: #1b222c;
+            --accent: #f0f6fc;
+            --accent-contrast: #0d1117;
+            --selection: #60a5fa;
             --text: #f0f6fc;
             --text-dim: #8b949e;
+            --danger: #f85149;
+            --danger-soft: rgba(248, 81, 73, 0.14);
+            --skeleton: #21262d;
+            --skeleton-shine: #30363d;
+            --shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        body { background: var(--bg); color: var(--text); overflow: hidden; width: 100vw; height: 100vh; }
-        #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; }
-        .toolbar { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; display: flex; gap: 8px; box-shadow: 0 8px 32px rgba(0,0,0,0.5); z-index: 10; }
-        .btn { background: transparent; border: 1px solid transparent; color: var(--text); padding: 8px 14px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: 0.15s; }
-        .btn:hover { background: #21262d; border-color: var(--border); }
-        .btn.active { background: #1f6feb; border-color: #58a6ff; }
-        .status-badge { position: fixed; bottom: 20px; left: 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font-size: 12px; display: flex; align-items: center; gap: 8px; z-index: 10; }
-        .dot { width: 8px; height: 8px; border-radius: 50%; background: #238636; }
-        .peer-cursor { position: absolute; pointer-events: none; transform: translate(-50%, -50%); transition: all 0.05s ease-out; z-index: 20; }
-        .peer-label { background: rgba(0,0,0,0.8); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; position: absolute; top: 18px; left: 18px; white-space: nowrap; }
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: var(--font); }
+        body {
+            background: var(--bg); color: var(--text); overflow: hidden;
+            width: 100vw; height: 100vh;
+            transition: background .25s var(--ease), color .25s var(--ease);
+        }
+        button:focus-visible, input:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
+
+        .splash {
+            position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+            background: var(--bg); color: var(--text);
+            transition: opacity .4s var(--ease), visibility .4s var(--ease);
+            cursor: pointer;
+        }
+        .splash.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+        .splash-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+        .splash-word { display: flex; gap: .02em; font-size: clamp(2rem, 6vw, 3.2rem); font-weight: 700; letter-spacing: -.04em; }
+        .splash-word span { display: inline-block; opacity: 0; transform: translateY(10px); animation: letterIn .45s var(--ease) forwards; }
+        .splash-hint { font-size: 13px; color: var(--text-dim); opacity: 0; animation: fadeIn .4s .35s var(--ease) forwards; }
+        @keyframes letterIn { to { opacity: 1; transform: none; } }
+        @keyframes fadeIn { to { opacity: 1; } }
+
+        #canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: default; }
+        #canvas.tool-create { cursor: crosshair; }
+        #canvas.dragging { cursor: grabbing; }
+
+        .toolbar {
+            position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+            background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+            padding: 6px 8px; display: flex; align-items: center; gap: 4px;
+            box-shadow: var(--shadow); z-index: 20; max-width: calc(100vw - 24px); overflow-x: auto;
+        }
+        .btn {
+            background: transparent; border: 1px solid transparent; color: var(--text);
+            padding: 8px 12px; border-radius: 9px; font-size: 13.5px; font-weight: 600;
+            cursor: pointer; transition: background .15s var(--ease), color .15s var(--ease), transform .1s var(--ease), opacity .15s var(--ease);
+            display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+        }
+        .btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+        .btn:hover:not(:disabled) { background: var(--panel-hover); }
+        .btn:active:not(:disabled) { transform: scale(0.97); }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .btn.active { background: var(--accent); color: var(--accent-contrast); }
+        .btn-danger { color: var(--danger); }
+        .btn-danger:hover:not(:disabled) { background: var(--danger-soft); }
+        .sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; flex: none; }
+
+        .status-badge {
+            position: fixed; bottom: 18px; left: 18px; background: var(--panel);
+            border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px;
+            font-size: 12.5px; display: flex; align-items: center; gap: 8px; z-index: 20;
+            box-shadow: var(--shadow); max-width: calc(100vw - 36px); flex-wrap: wrap;
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; flex: none; }
+        .dot.connecting { background: #2563eb; }
+        .dot.offline { background: #d97706; }
+        .dot.error { background: var(--danger); }
+        .meta-dim { color: var(--text-dim); }
+        .retry-btn {
+            background: var(--panel-hover); border: 1px solid var(--border); color: var(--text);
+            padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+            transition: background .15s var(--ease);
+        }
+        .retry-btn:hover { background: var(--border); }
+        .retry-btn.hidden { display: none; }
+
+        .overlay-center {
+            position: fixed; inset: 0; display: grid; place-items: center;
+            pointer-events: none; z-index: 10; padding: 24px;
+        }
+        .overlay-center.hidden { display: none; }
+        .skeleton-board {
+            display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; justify-content: center;
+        }
+        .skeleton-card {
+            width: 190px; height: 130px; border-radius: 10px; border: 1px solid var(--border);
+            background: linear-gradient(90deg, var(--skeleton) 25%, var(--skeleton-shine) 50%, var(--skeleton) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.4s infinite linear;
+        }
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+        .empty-card {
+            background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+            padding: 24px 28px; text-align: center; max-width: 380px; box-shadow: var(--shadow);
+        }
+        .empty-card svg { width: 28px; height: 28px; stroke: var(--text-dim); fill: none; stroke-width: 1.75; margin-bottom: 10px; }
+        .empty-title { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+        .empty-hint { font-size: 13px; color: var(--text-dim); line-height: 1.45; }
+
+        .inline-editor {
+            position: fixed; z-index: 30; display: none;
+            background: var(--panel); color: var(--text); border: 2px solid var(--selection);
+            border-radius: 8px; padding: 8px 10px; font-size: 13.5px; font-weight: 500;
+            box-shadow: var(--shadow); user-select: text;
+        }
+
+        .peer-cursor { position: absolute; pointer-events: none; transform: translate(-2px, -2px); transition: left .06s linear, top .06s linear; z-index: 15; }
+        .peer-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--panel); }
+        .peer-label {
+            color: #ffffff; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px;
+            position: absolute; top: 12px; left: 10px; white-space: nowrap;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+            .splash-word span, .splash-hint { opacity: 1; transform: none; }
+        }
     </style>
 </head>
 <body>
-    <div class="toolbar">
-        <button class="btn active" onclick="setTool('select')">🖐️ Select</button>
-        <button class="btn" onclick="setTool('rectangle')">🟦 Rectangle</button>
-        <button class="btn" onclick="setTool('sticky')">📝 Sticky Note</button>
-        <button class="btn" onclick="setTool('circle')">⭕ Circle</button>
-        <button class="btn" onclick="clearCanvas()" style="color: #f85149;">🗑️ Clear</button>
+    <div class="splash hidden" id="splash" role="dialog" aria-modal="true" aria-label="Welcome">
+        <div class="splash-inner">
+            <div class="splash-word" id="splashWord"></div>
+            <div class="splash-hint" id="splashHint">Click or press Esc to continue</div>
+        </div>
     </div>
 
-    <div class="status-badge">
-        <div class="dot" id="status-dot"></div>
-        <span id="status-text">Connected to CRDT Sync</span>
-        <span style="color: var(--text-dim);">| Peer: <strong id="peer-display">...</strong></span>
+    <div class="toolbar" id="toolbar" role="toolbar" aria-label="Canvas tools">
+        <button class="btn active" id="btn-select" data-tool="select" onclick="setTool('select')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-6 2-3 6z"/></svg>
+            <span id="lbl-select">Select</span>
+        </button>
+        <button class="btn" id="btn-rectangle" data-tool="rectangle" onclick="setTool('rectangle')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/></svg>
+            <span id="lbl-rectangle">Rectangle</span>
+        </button>
+        <button class="btn" id="btn-sticky" data-tool="sticky" onclick="setTool('sticky')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10l6-6V5a2 2 0 0 0-2-2z"/><path d="M15 21v-6h6"/></svg>
+            <span id="lbl-sticky">Sticky Note</span>
+        </button>
+        <button class="btn" id="btn-circle" data-tool="circle" onclick="setTool('circle')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>
+            <span id="lbl-circle">Circle</span>
+        </button>
+        <div class="sep"></div>
+        <button class="btn btn-danger" id="btn-delete" onclick="deleteSelected()" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <span id="lbl-delete">Delete</span>
+        </button>
+        <button class="btn btn-danger" id="btn-clear" onclick="clearCanvas()" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+            <span id="lbl-clear">Clear</span>
+        </button>
+        <div class="sep"></div>
+        <button class="btn" id="langBtn" onclick="toggleLocale()" aria-label="Switch language">EN</button>
+        <button class="btn" id="themeBtn" onclick="toggleTheme()" aria-label="Toggle theme"></button>
     </div>
 
+    <div class="overlay-center" id="skeletonOverlay" aria-live="polite">
+        <div class="skeleton-board">
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card" style="width: 220px;"></div>
+        </div>
+    </div>
+
+    <div class="overlay-center hidden" id="emptyOverlay" aria-live="polite">
+        <div class="empty-card">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/></svg>
+            <div class="empty-title" id="emptyTitle">Canvas is empty</div>
+            <div class="empty-hint" id="emptyHint">Pick a tool above and click on the canvas to add a shape or sticky note.</div>
+        </div>
+    </div>
+
+    <div class="status-badge" role="status" aria-live="polite">
+        <div class="dot connecting" id="status-dot"></div>
+        <span id="status-text">Connecting to CRDT Sync...</span>
+        <button class="retry-btn hidden" id="retryBtn" onclick="connectWS()">Reconnect</button>
+        <span class="meta-dim">| <span id="lbl-peer">Peer</span>: <strong id="peer-display">...</strong></span>
+        <span class="meta-dim">| <span id="count-display">0 items</span></span>
+    </div>
+
+    <input type="text" id="inlineEditor" class="inline-editor" aria-label="Edit element text" />
     <canvas id="canvas"></canvas>
     <div id="cursors-container"></div>
 
     <script>
+        const LS_LOCALE = 'syncspace.locale';
+        const LS_THEME = 'syncspace.theme';
+        const LS_WELCOMED = 'syncspace.welcomed';
+
+        const I18N = {
+            en: {
+                title: 'SyncSpace — Collaborative CRDT Whiteboard',
+                splash: 'Welcome',
+                splashHint: 'Click or press Esc to continue',
+                toolbar: 'Canvas tools',
+                select: 'Select',
+                selectTip: 'Select, drag to move, double-click to edit text',
+                rectangle: 'Rectangle',
+                rectangleTip: 'Click canvas to place a rectangle',
+                sticky: 'Sticky Note',
+                stickyTip: 'Click canvas to place a sticky note',
+                circle: 'Circle',
+                circleTip: 'Click canvas to place a circle',
+                del: 'Delete',
+                delTip: 'Delete selected element (Del / Backspace)',
+                clear: 'Clear',
+                clearTip: 'Clear all elements on the canvas',
+                switchLang: 'Switch language (EN / UK)',
+                toggleTheme: 'Toggle color theme',
+                peer: 'Peer',
+                count: (n) => `${n} ${n === 1 ? 'item' : 'items'}`,
+                connecting: 'Connecting to CRDT Sync...',
+                connected: 'Connected to CRDT Sync',
+                offline: 'Disconnected (local mode)',
+                connError: 'Connection error (local mode)',
+                reconnect: 'Reconnect',
+                emptyTitle: 'Canvas is empty',
+                emptyHint: 'Pick a tool above and click on the canvas to add a shape or sticky note.',
+                editLabel: 'Edit element text',
+                newNote: 'New Note',
+                newNode: 'CRDT Node'
+            },
+            uk: {
+                title: 'SyncSpace — Спільна CRDT-дошка',
+                splash: 'Вітаю',
+                splashHint: 'Натисніть або Esc, щоб продовжити',
+                toolbar: 'Інструменти дошки',
+                select: 'Вибір',
+                selectTip: 'Вибір, перетягування, подвійний клік для редагування тексту',
+                rectangle: 'Прямокутник',
+                rectangleTip: 'Натисніть на полотно, щоб додати прямокутник',
+                sticky: 'Нотатка',
+                stickyTip: 'Натисніть на полотно, щоб додати нотатку',
+                circle: 'Коло',
+                circleTip: 'Натисніть на полотно, щоб додати коло',
+                del: 'Видалити',
+                delTip: 'Видалити вибраний елемент (Del / Backspace)',
+                clear: 'Очистити',
+                clearTip: 'Очистити всі елементи на полотні',
+                switchLang: 'Змінити мову (EN / UK)',
+                toggleTheme: 'Змінити тему оформлення',
+                peer: 'Вузол',
+                count: (n) => `${n} ел.`,
+                connecting: 'Підключення до CRDT Sync...',
+                connected: 'Підключено до CRDT Sync',
+                offline: 'Відключено (локальний режим)',
+                connError: 'Помилка зʼєднання (локальний режим)',
+                reconnect: 'Повторити',
+                emptyTitle: 'Полотно порожнє',
+                emptyHint: 'Оберіть інструмент угорі й натисніть на полотно, щоб додати фігуру або нотатку.',
+                editLabel: 'Редагувати текст елемента',
+                newNote: 'Нова нотатка',
+                newNode: 'Вузол CRDT'
+            }
+        };
+
+        const rawLocale = localStorage.getItem(LS_LOCALE);
+        let locale = ['en', 'uk'].includes(rawLocale) ? rawLocale : 'en';
+        if (rawLocale && rawLocale !== locale) localStorage.setItem(LS_LOCALE, locale);
+
+        let connState = 'connecting';
+        let hasInitialSnapshot = false;
+
         const myPeerId = 'peer_' + Math.random().toString(36).substring(2, 9);
-        const myColor = '#' + Math.floor(Math.random()*16777215).toString(16);
-        document.getElementById('peer-display').innerText = myPeerId;
+        const peerColors = ['#2563eb', '#059669', '#d97706', '#dc2626', '#0891b2'];
+        const myColor = peerColors[Math.floor(Math.random() * peerColors.length)];
+        document.getElementById('peer-display').textContent = myPeerId;
 
         const canvas = document.getElementById('canvas');
         const ctx = canvas.getContext('2d');
+        const inlineEditor = document.getElementById('inlineEditor');
         let currentTool = 'select';
         let elements = new Map();
-        let localLamport = 0;
-        let isDragging = false;
-        let startX = 0, startY = 0;
+        let remotePresences = new Map();
         let selectedId = null;
+        let editingId = null;
+        let draggingId = null;
+        let dragOffsetX = 0;
+        let dragOffsetY = 0;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let localLamport = 0;
+        let ws = null;
+        let lastPresenceSent = 0;
+
+        function updateThemeIcon(theme) {
+            const btn = document.getElementById('themeBtn');
+            btn.innerHTML = theme === 'dark'
+                ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+                : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+        }
+
+        function applyTheme(th) {
+            const valid = ['light', 'dark'].includes(th) ? th : 'light';
+            document.documentElement.setAttribute('data-theme', valid);
+            localStorage.setItem(LS_THEME, valid);
+            updateThemeIcon(valid);
+            render();
+        }
+
+        function toggleTheme() {
+            const cur = document.documentElement.getAttribute('data-theme') || 'light';
+            applyTheme(cur === 'dark' ? 'light' : 'dark');
+        }
+
+        function applyLocale() {
+            const d = I18N[locale];
+            document.documentElement.lang = locale;
+            document.title = d.title;
+            document.getElementById('splash').setAttribute('aria-label', d.splash);
+            document.getElementById('splashHint').textContent = d.splashHint;
+            document.getElementById('toolbar').setAttribute('aria-label', d.toolbar);
+
+            document.getElementById('lbl-select').textContent = d.select;
+            document.getElementById('btn-select').title = d.selectTip;
+            document.getElementById('lbl-rectangle').textContent = d.rectangle;
+            document.getElementById('btn-rectangle').title = d.rectangleTip;
+            document.getElementById('lbl-sticky').textContent = d.sticky;
+            document.getElementById('btn-sticky').title = d.stickyTip;
+            document.getElementById('lbl-circle').textContent = d.circle;
+            document.getElementById('btn-circle').title = d.circleTip;
+            document.getElementById('lbl-delete').textContent = d.del;
+            document.getElementById('btn-delete').title = d.delTip;
+            document.getElementById('lbl-clear').textContent = d.clear;
+            document.getElementById('btn-clear').title = d.clearTip;
+
+            const langBtn = document.getElementById('langBtn');
+            langBtn.textContent = locale.toUpperCase();
+            langBtn.setAttribute('aria-label', d.switchLang);
+            langBtn.title = d.switchLang;
+
+            const themeBtn = document.getElementById('themeBtn');
+            themeBtn.setAttribute('aria-label', d.toggleTheme);
+            themeBtn.title = d.toggleTheme;
+
+            document.getElementById('lbl-peer').textContent = d.peer;
+            document.getElementById('status-text').textContent = d[connState];
+            document.getElementById('retryBtn').textContent = d.reconnect;
+            document.getElementById('emptyTitle').textContent = d.emptyTitle;
+            document.getElementById('emptyHint').textContent = d.emptyHint;
+            inlineEditor.setAttribute('aria-label', d.editLabel);
+            updateMetaControls();
+        }
+
+        function toggleLocale() {
+            locale = locale === 'en' ? 'uk' : 'en';
+            localStorage.setItem(LS_LOCALE, locale);
+            applyLocale();
+        }
+
+        function updateConnectionUI() {
+            const dot = document.getElementById('status-dot');
+            const retryBtn = document.getElementById('retryBtn');
+            dot.classList.remove('connecting', 'offline', 'error');
+            if (connState === 'connecting') dot.classList.add('connecting');
+            else if (connState === 'offline') dot.classList.add('offline');
+            else if (connState === 'connError') dot.classList.add('error');
+
+            retryBtn.classList.toggle('hidden', connState === 'connected' || connState === 'connecting');
+            document.getElementById('status-text').textContent = I18N[locale][connState];
+            updateOverlays();
+        }
+
+        function updateMetaControls() {
+            document.getElementById('count-display').textContent = I18N[locale].count(elements.size);
+            document.getElementById('btn-delete').disabled = !selectedId || !elements.has(selectedId);
+            document.getElementById('btn-clear').disabled = elements.size === 0;
+        }
+
+        function updateOverlays() {
+            const skel = document.getElementById('skeletonOverlay');
+            const empty = document.getElementById('emptyOverlay');
+            if (!hasInitialSnapshot && connState === 'connecting') {
+                skel.classList.remove('hidden');
+                empty.classList.add('hidden');
+            } else {
+                skel.classList.add('hidden');
+                empty.classList.toggle('hidden', elements.size > 0);
+            }
+        }
+
+        function initSplash() {
+            const splash = document.getElementById('splash');
+            const wordEl = document.getElementById('splashWord');
+            if (localStorage.getItem(LS_WELCOMED)) { splash.classList.add('hidden'); return; }
+            const word = I18N[locale].splash;
+            const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            wordEl.innerHTML = word.split('').map((c, i) => `<span style="animation-delay:${i * 75}ms">${c}</span>`).join('');
+            splash.classList.remove('hidden');
+            let timer = null;
+            const dismiss = () => {
+                if (timer) clearTimeout(timer);
+                localStorage.setItem(LS_WELCOMED, '1');
+                splash.classList.add('hidden');
+                document.removeEventListener('keydown', onKey);
+            };
+            const onKey = (e) => { if (e.key === 'Escape') dismiss(); };
+            splash.addEventListener('click', dismiss, { once: true });
+            splash.addEventListener('touchstart', dismiss, { once: true, passive: true });
+            document.addEventListener('keydown', onKey);
+            timer = setTimeout(dismiss, reduced ? 400 : 2200);
+        }
 
         function resize() {
             canvas.width = window.innerWidth;
@@ -67,121 +451,324 @@
 
         function setTool(tool) {
             currentTool = tool;
-            document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
-            event.target.classList.add('active');
+            document.querySelectorAll('.btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
+            canvas.classList.toggle('tool-create', tool !== 'select');
+            if (tool !== 'select') {
+                selectedId = null;
+                updateMetaControls();
+                render();
+            }
         }
 
-        // WebSocket CRDT Connection
-        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(wsProtocol + '//' + window.location.host);
-
-        ws.onmessage = (event) => {
-            const msg = JSON.parse(event.data);
-            if (msg.type === 'SNAPSHOT') {
-                elements.clear();
-                msg.elements.forEach(el => {
-                    if (!el.tombstone) elements.set(el.id, el);
-                });
-                render();
-            } else if (msg.type === 'OPERATION') {
-                applyRemoteOp(msg.operation);
+        function connectWS() {
+            if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+                ws.close();
             }
-        };
+            connState = 'connecting';
+            updateConnectionUI();
+            const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(wsProtocol + '//' + window.location.host);
+            ws.onopen = () => {
+                connState = 'connected';
+                updateConnectionUI();
+            };
+            ws.onerror = () => {
+                connState = 'connError';
+                hasInitialSnapshot = true;
+                updateConnectionUI();
+            };
+            ws.onclose = () => {
+                if (connState !== 'connError') connState = 'offline';
+                hasInitialSnapshot = true;
+                updateConnectionUI();
+            };
+            ws.onmessage = (event) => {
+                const msg = JSON.parse(event.data);
+                if (msg.type === 'SNAPSHOT') {
+                    hasInitialSnapshot = true;
+                    elements.clear();
+                    msg.elements.forEach(el => { if (!el.tombstone) elements.set(el.id, el); });
+                    if (Array.isArray(msg.presences)) {
+                        remotePresences.clear();
+                        msg.presences.forEach(p => { if (p.peerId !== myPeerId) remotePresences.set(p.peerId, p); });
+                        renderCursors();
+                    }
+                    updateMetaControls();
+                    updateOverlays();
+                    render();
+                } else if (msg.type === 'OPERATION') {
+                    applyRemoteOp(msg.operation);
+                } else if (msg.type === 'PRESENCE' && msg.presence && msg.presence.peerId !== myPeerId) {
+                    remotePresences.set(msg.presence.peerId, msg.presence);
+                    renderCursors();
+                } else if (msg.type === 'PRESENCE_LEAVE') {
+                    remotePresences.delete(msg.peerId);
+                    renderCursors();
+                }
+            };
+        }
 
         function applyRemoteOp(op) {
+            if (op.clock && op.clock.counter > localLamport) localLamport = op.clock.counter;
             if (op.type === 'DELETE') {
                 elements.delete(op.elementId);
+                if (selectedId === op.elementId) selectedId = null;
             } else if (op.payload) {
-                elements.set(op.elementId, { id: op.elementId, ...op.payload, clock: op.clock });
+                const prev = elements.get(op.elementId) || {};
+                elements.set(op.elementId, { ...prev, id: op.elementId, ...op.payload, clock: op.clock });
             }
+            updateMetaControls();
+            updateOverlays();
             render();
         }
 
         function broadcastOp(type, elementId, payload) {
             localLamport++;
-            const op = {
-                type,
-                elementId,
-                clock: { counter: localLamport, peerId: myPeerId },
-                payload
-            };
+            const op = { type, elementId, clock: { counter: localLamport, peerId: myPeerId }, payload };
             if (type === 'DELETE') {
                 elements.delete(elementId);
+                if (selectedId === elementId) selectedId = null;
             } else {
-                elements.set(elementId, { id: elementId, ...payload, clock: op.clock });
+                const prev = elements.get(elementId) || {};
+                elements.set(elementId, { ...prev, id: elementId, ...payload, clock: op.clock });
             }
-            ws.send(JSON.stringify({ type: 'OPERATION', operation: op }));
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'OPERATION', operation: op }));
+            }
+            updateMetaControls();
+            updateOverlays();
             render();
+        }
+
+        function hitTest(x, y) {
+            const list = Array.from(elements.values()).sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+            for (let i = list.length - 1; i >= 0; i--) {
+                const el = list[i];
+                if (el.type === 'circle') {
+                    const r = el.width / 2;
+                    const cx = el.x + r;
+                    const cy = el.y + el.height / 2;
+                    if ((x - cx) ** 2 + (y - cy) ** 2 <= r ** 2) return el;
+                } else {
+                    if (x >= el.x && x <= el.x + el.width && y >= el.y && y <= el.y + el.height) return el;
+                }
+            }
+            return null;
+        }
+
+        function drawRoundedRect(x, y, w, h, r) {
+            const rad = Math.min(r, w / 2, h / 2);
+            ctx.beginPath();
+            ctx.moveTo(x + rad, y);
+            ctx.arcTo(x + w, y, x + w, y + h, rad);
+            ctx.arcTo(x + w, y + h, x, y + h, rad);
+            ctx.arcTo(x, y + h, x, y, rad);
+            ctx.arcTo(x, y, x + w, y, rad);
+            ctx.closePath();
         }
 
         function render() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-            // Draw grid
-            ctx.strokeStyle = '#1e2633';
+            const styles = getComputedStyle(document.documentElement);
+            const gridColor = styles.getPropertyValue('--grid').trim() || '#e8edf3';
+            const selColor = styles.getPropertyValue('--selection').trim() || '#2563eb';
+            ctx.strokeStyle = gridColor;
             ctx.lineWidth = 1;
-            for (let x = 0; x < canvas.width; x += 40) {
-                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
-            }
-            for (let y = 0; y < canvas.height; y += 40) {
-                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
-            }
+            for (let x = 0; x < canvas.width; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+            for (let y = 0; y < canvas.height; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
 
-            // Draw CRDT elements
-            elements.forEach(el => {
-                ctx.fillStyle = el.fill || '#3b82f6';
-                ctx.strokeStyle = el.stroke || '#1d4ed8';
+            const sorted = Array.from(elements.values()).sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+            sorted.forEach(el => {
+                ctx.fillStyle = el.fill || '#27272a';
+                ctx.strokeStyle = el.stroke || '#52525b';
                 ctx.lineWidth = 2;
-
-                if (el.type === 'rectangle' || el.type === 'sticky') {
-                    ctx.fillRect(el.x, el.y, el.width, el.height);
-                    ctx.strokeRect(el.x, el.y, el.width, el.height);
-                } else if (el.type === 'circle') {
+                if (el.type === 'circle') {
                     ctx.beginPath();
-                    ctx.arc(el.x + el.width/2, el.y + el.height/2, el.width/2, 0, Math.PI * 2);
+                    ctx.arc(el.x + el.width / 2, el.y + el.height / 2, el.width / 2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                } else {
+                    drawRoundedRect(el.x, el.y, el.width, el.height, el.type === 'sticky' ? 6 : 10);
                     ctx.fill();
                     ctx.stroke();
                 }
-
                 if (el.text) {
-                    ctx.fillStyle = el.type === 'sticky' ? '#000000' : '#ffffff';
-                    ctx.font = '14px sans-serif';
-                    ctx.fillText(el.text, el.x + 12, el.y + 28);
+                    ctx.fillStyle = el.type === 'sticky' ? '#141414' : '#ffffff';
+                    ctx.font = '500 13.5px Inter, -apple-system, sans-serif';
+                    const lines = String(el.text).split('\n');
+                    lines.forEach((line, idx) => {
+                        ctx.fillText(line, el.x + 12, el.y + 26 + idx * 18, Math.max(20, el.width - 24));
+                    });
+                }
+                if (el.id === selectedId) {
+                    ctx.save();
+                    ctx.strokeStyle = selColor;
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([5, 4]);
+                    ctx.strokeRect(el.x - 4, el.y - 4, el.width + 8, el.height + 8);
+                    ctx.restore();
                 }
             });
         }
 
-        canvas.addEventListener('mousedown', (e) => {
-            startX = e.clientX;
-            startY = e.clientY;
-            isDragging = true;
-
-            if (currentTool !== 'select') {
-                const newId = 'elem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
-                const isSticky = currentTool === 'sticky';
-                broadcastOp('CREATE', newId, {
-                    type: currentTool,
-                    x: startX,
-                    y: startY,
-                    width: isSticky ? 160 : 140,
-                    height: isSticky ? 120 : 90,
-                    fill: isSticky ? '#fef08a' : '#3b82f6',
-                    stroke: isSticky ? '#eab308' : '#1d4ed8',
-                    text: isSticky ? 'New Note' : 'CRDT Node',
-                    zIndex: elements.size + 1
-                });
-            }
-        });
-
-        canvas.addEventListener('mouseup', () => { isDragging = false; });
-
-        function clearCanvas() {
-            elements.forEach((el, id) => {
-                broadcastOp('DELETE', id, {});
+        function renderCursors() {
+            const container = document.getElementById('cursors-container');
+            container.innerHTML = '';
+            remotePresences.forEach(p => {
+                const wrap = document.createElement('div');
+                wrap.className = 'peer-cursor';
+                wrap.style.left = `${p.cursorX}px`;
+                wrap.style.top = `${p.cursorY}px`;
+                const dot = document.createElement('div');
+                dot.className = 'peer-dot';
+                dot.style.background = p.color || '#2563eb';
+                const label = document.createElement('div');
+                label.className = 'peer-label';
+                label.style.background = p.color || '#2563eb';
+                label.textContent = p.username || p.peerId;
+                wrap.appendChild(dot);
+                wrap.appendChild(label);
+                container.appendChild(wrap);
             });
         }
 
+        function openInlineEditor(el) {
+            editingId = el.id;
+            inlineEditor.value = el.text || '';
+            inlineEditor.style.left = `${Math.max(12, el.x + 6)}px`;
+            inlineEditor.style.top = `${Math.max(70, el.y + 8)}px`;
+            inlineEditor.style.width = `${Math.max(140, el.width - 12)}px`;
+            inlineEditor.style.display = 'block';
+            inlineEditor.focus();
+            inlineEditor.select();
+        }
+
+        function closeInlineEditor(save) {
+            if (!editingId) return;
+            const id = editingId;
+            editingId = null;
+            inlineEditor.style.display = 'none';
+            if (save && elements.has(id)) {
+                const el = elements.get(id);
+                broadcastOp('UPDATE', id, { ...el, text: inlineEditor.value });
+            }
+        }
+
+        inlineEditor.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); closeInlineEditor(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); closeInlineEditor(false); }
+        });
+        inlineEditor.addEventListener('blur', () => closeInlineEditor(true));
+
+        canvas.addEventListener('mousedown', (e) => {
+            closeInlineEditor(true);
+            const x = e.clientX;
+            const y = e.clientY;
+            if (currentTool === 'select') {
+                const hit = hitTest(x, y);
+                selectedId = hit ? hit.id : null;
+                if (hit) {
+                    draggingId = hit.id;
+                    dragOffsetX = x - hit.x;
+                    dragOffsetY = y - hit.y;
+                    dragStartX = hit.x;
+                    dragStartY = hit.y;
+                    canvas.classList.add('dragging');
+                }
+                updateMetaControls();
+                render();
+                return;
+            }
+            const newId = 'elem_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+            const isSticky = currentTool === 'sticky';
+            const isCircle = currentTool === 'circle';
+            const w = isSticky ? 170 : (isCircle ? 110 : 150);
+            const h = isSticky ? 125 : (isCircle ? 110 : 95);
+            broadcastOp('CREATE', newId, {
+                type: currentTool,
+                x: Math.round(x - w / 2),
+                y: Math.round(y - h / 2),
+                width: w,
+                height: h,
+                fill: isSticky ? '#fef08a' : '#2563eb',
+                stroke: isSticky ? '#ca8a04' : '#1d4ed8',
+                text: isSticky ? I18N[locale].newNote : I18N[locale].newNode,
+                zIndex: elements.size + 1
+            });
+            selectedId = newId;
+            setTool('select');
+            updateMetaControls();
+            render();
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (draggingId && elements.has(draggingId)) {
+                const el = elements.get(draggingId);
+                el.x = Math.round(e.clientX - dragOffsetX);
+                el.y = Math.round(e.clientY - dragOffsetY);
+                render();
+            }
+            const now = Date.now();
+            if (ws && ws.readyState === WebSocket.OPEN && now - lastPresenceSent > 60) {
+                lastPresenceSent = now;
+                ws.send(JSON.stringify({
+                    type: 'PRESENCE',
+                    presence: {
+                        peerId: myPeerId,
+                        username: myPeerId,
+                        color: myColor,
+                        cursorX: e.clientX,
+                        cursorY: e.clientY,
+                        selectedElementId: selectedId || undefined
+                    }
+                }));
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (draggingId && elements.has(draggingId)) {
+                const el = elements.get(draggingId);
+                canvas.classList.remove('dragging');
+                if (el.x !== dragStartX || el.y !== dragStartY) {
+                    broadcastOp('MOVE', draggingId, { x: el.x, y: el.y });
+                }
+            }
+            draggingId = null;
+        });
+
+        canvas.addEventListener('dblclick', (e) => {
+            const hit = hitTest(e.clientX, e.clientY);
+            if (hit) {
+                selectedId = hit.id;
+                updateMetaControls();
+                render();
+                openInlineEditor(hit);
+            }
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (editingId) return;
+            if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+                e.preventDefault();
+                deleteSelected();
+            }
+        });
+
+        function deleteSelected() {
+            if (!selectedId || !elements.has(selectedId)) return;
+            broadcastOp('DELETE', selectedId, {});
+        }
+
+        function clearCanvas() {
+            if (elements.size === 0) return;
+            Array.from(elements.keys()).forEach((id) => { broadcastOp('DELETE', id, {}); });
+        }
+
+        applyTheme(localStorage.getItem(LS_THEME) || 'light');
+        applyLocale();
+        initSplash();
         resize();
+        connectWS();
     </script>
 </body>
 </html>
