@@ -1,52 +1,215 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SyncSpace — Collaborative CRDT Infinite Canvas</title>
     <style>
         :root {
+            --ease: cubic-bezier(.22, 1, .36, 1);
+            --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        [data-theme="light"] {
+            --bg: #fafafa;
+            --panel: #ffffff;
+            --panel-hover: #f2f2f2;
+            --border: #dadada;
+            --grid: #ececec;
+            --accent: #141414;
+            --accent-contrast: #ffffff;
+            --text: #141414;
+            --text-dim: #565656;
+            --danger: #b91c1c;
+            --shadow: 0 10px 30px rgba(20, 20, 20, 0.08);
+        }
+        [data-theme="dark"] {
             --bg: #0d1117;
             --panel: #161b22;
+            --panel-hover: #21262d;
             --border: #30363d;
-            --accent: #58a6ff;
+            --grid: #1e2633;
+            --accent: #f0f6fc;
+            --accent-contrast: #0d1117;
             --text: #f0f6fc;
             --text-dim: #8b949e;
+            --danger: #f85149;
+            --shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        body { background: var(--bg); color: var(--text); overflow: hidden; width: 100vw; height: 100vh; }
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: var(--font); }
+        body { background: var(--bg); color: var(--text); overflow: hidden; width: 100vw; height: 100vh; transition: background .3s var(--ease), color .3s var(--ease); }
+        button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .splash {
+            position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+            background: var(--bg); color: var(--text); transition: opacity .45s var(--ease), visibility .45s var(--ease);
+            cursor: pointer;
+        }
+        .splash.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+        .splash-word { display: flex; gap: .02em; font-size: clamp(2rem, 6vw, 3.2rem); font-weight: 700; letter-spacing: -.04em; }
+        .splash-word span { display: inline-block; opacity: 0; transform: translateY(10px); animation: letterIn .45s var(--ease) forwards; }
+        @keyframes letterIn { to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) { .splash-word span { animation: none; opacity: 1; transform: none; } }
         #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; }
-        .toolbar { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; display: flex; gap: 8px; box-shadow: 0 8px 32px rgba(0,0,0,0.5); z-index: 10; }
-        .btn { background: transparent; border: 1px solid transparent; color: var(--text); padding: 8px 14px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: 0.15s; }
-        .btn:hover { background: #21262d; border-color: var(--border); }
-        .btn.active { background: #1f6feb; border-color: #58a6ff; }
-        .status-badge { position: fixed; bottom: 20px; left: 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font-size: 12px; display: flex; align-items: center; gap: 8px; z-index: 10; }
-        .dot { width: 8px; height: 8px; border-radius: 50%; background: #238636; }
+        .toolbar {
+            position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+            background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+            padding: 6px 8px; display: flex; align-items: center; gap: 4px;
+            box-shadow: var(--shadow); z-index: 10; max-width: calc(100vw - 24px); overflow-x: auto;
+        }
+        .btn {
+            background: transparent; border: 1px solid transparent; color: var(--text);
+            padding: 8px 12px; border-radius: 9px; font-size: 13.5px; font-weight: 600;
+            cursor: pointer; transition: background .15s var(--ease), color .15s var(--ease);
+            display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+        }
+        .btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+        .btn:hover { background: var(--panel-hover); }
+        .btn.active { background: var(--accent); color: var(--accent-contrast); }
+        .btn-danger { color: var(--danger); }
+        .sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; flex: none; }
+        .status-badge {
+            position: fixed; bottom: 18px; left: 18px; background: var(--panel);
+            border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px;
+            font-size: 12.5px; display: flex; align-items: center; gap: 8px; z-index: 10;
+            box-shadow: var(--shadow);
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; }
+        .dot.offline { background: #d97706; }
         .peer-cursor { position: absolute; pointer-events: none; transform: translate(-50%, -50%); transition: all 0.05s ease-out; z-index: 20; }
-        .peer-label { background: rgba(0,0,0,0.8); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; position: absolute; top: 18px; left: 18px; white-space: nowrap; }
+        .peer-label { background: var(--accent); color: var(--accent-contrast); font-size: 11px; padding: 2px 6px; border-radius: 4px; position: absolute; top: 18px; left: 18px; white-space: nowrap; }
     </style>
 </head>
 <body>
-    <div class="toolbar">
-        <button class="btn active" onclick="setTool('select')">🖐️ Select</button>
-        <button class="btn" onclick="setTool('rectangle')">🟦 Rectangle</button>
-        <button class="btn" onclick="setTool('sticky')">📝 Sticky Note</button>
-        <button class="btn" onclick="setTool('circle')">⭕ Circle</button>
-        <button class="btn" onclick="clearCanvas()" style="color: #f85149;">🗑️ Clear</button>
+    <div class="splash hidden" id="splash" role="dialog" aria-label="Welcome">
+        <div class="splash-word" id="splashWord"></div>
+    </div>
+
+    <div class="toolbar" role="toolbar" aria-label="Canvas tools">
+        <button class="btn active" data-tool="select" onclick="setTool('select')">
+            <svg viewBox="0 0 24 24"><path d="M5 3l14 9-6 2-3 6z"/></svg>
+            <span id="lbl-select">Select</span>
+        </button>
+        <button class="btn" data-tool="rectangle" onclick="setTool('rectangle')">
+            <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/></svg>
+            <span id="lbl-rectangle">Rectangle</span>
+        </button>
+        <button class="btn" data-tool="sticky" onclick="setTool('sticky')">
+            <svg viewBox="0 0 24 24"><path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10l6-6V5a2 2 0 0 0-2-2z"/><path d="M15 21v-6h6"/></svg>
+            <span id="lbl-sticky">Sticky Note</span>
+        </button>
+        <button class="btn" data-tool="circle" onclick="setTool('circle')">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>
+            <span id="lbl-circle">Circle</span>
+        </button>
+        <button class="btn btn-danger" onclick="clearCanvas()">
+            <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+            <span id="lbl-clear">Clear</span>
+        </button>
+        <div class="sep"></div>
+        <button class="btn" id="langBtn" onclick="toggleLocale()" aria-label="Switch language">EN</button>
+        <button class="btn" id="themeBtn" onclick="toggleTheme()" aria-label="Toggle theme">
+            <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
     </div>
 
     <div class="status-badge">
         <div class="dot" id="status-dot"></div>
-        <span id="status-text">Connected to CRDT Sync</span>
-        <span style="color: var(--text-dim);">| Peer: <strong id="peer-display">...</strong></span>
+        <span id="status-text">Connecting to CRDT Sync...</span>
+        <span style="color: var(--text-dim);">| <span id="lbl-peer">Peer</span>: <strong id="peer-display">...</strong></span>
     </div>
 
     <canvas id="canvas"></canvas>
     <div id="cursors-container"></div>
 
     <script>
+        const LS_LOCALE = 'syncspace.locale';
+        const LS_THEME = 'syncspace.theme';
+        const LS_WELCOMED = 'syncspace.welcomed';
+        const I18N = {
+            en: {
+                splash: 'Welcome',
+                select: 'Select',
+                rectangle: 'Rectangle',
+                sticky: 'Sticky Note',
+                circle: 'Circle',
+                clear: 'Clear',
+                peer: 'Peer',
+                connecting: 'Connecting to CRDT Sync...',
+                connected: 'Connected to CRDT Sync',
+                offline: 'Local mode (disconnected)',
+                newNote: 'New Note',
+                newNode: 'CRDT Node'
+            },
+            uk: {
+                splash: 'Вітаю',
+                select: 'Вибір',
+                rectangle: 'Прямокутник',
+                sticky: 'Нотатка',
+                circle: 'Коло',
+                clear: 'Очистити',
+                peer: 'Вузол',
+                connecting: 'Підключення до CRDT Sync...',
+                connected: 'Підключено до CRDT Sync',
+                offline: 'Локальний режим (офлайн)',
+                newNote: 'Нотатка',
+                newNode: 'Вузол CRDT'
+            }
+        };
+        let locale = ['en', 'uk'].includes(localStorage.getItem(LS_LOCALE)) ? localStorage.getItem(LS_LOCALE) : 'en';
+        if (localStorage.getItem(LS_LOCALE) && localStorage.getItem(LS_LOCALE) !== locale) {
+            localStorage.setItem(LS_LOCALE, locale);
+        }
+        let connState = 'connecting';
+
+        function applyLocale() {
+            const d = I18N[locale];
+            document.documentElement.lang = locale;
+            document.getElementById('lbl-select').textContent = d.select;
+            document.getElementById('lbl-rectangle').textContent = d.rectangle;
+            document.getElementById('lbl-sticky').textContent = d.sticky;
+            document.getElementById('lbl-circle').textContent = d.circle;
+            document.getElementById('lbl-clear').textContent = d.clear;
+            document.getElementById('lbl-peer').textContent = d.peer;
+            document.getElementById('status-text').textContent = d[connState];
+            document.getElementById('langBtn').textContent = locale.toUpperCase();
+        }
+        function toggleLocale() {
+            locale = locale === 'en' ? 'uk' : 'en';
+            localStorage.setItem(LS_LOCALE, locale);
+            applyLocale();
+        }
+        function applyTheme(th) {
+            document.documentElement.setAttribute('data-theme', th);
+            localStorage.setItem(LS_THEME, th);
+            render();
+        }
+        function toggleTheme() {
+            const cur = document.documentElement.getAttribute('data-theme') || 'light';
+            applyTheme(cur === 'dark' ? 'light' : 'dark');
+        }
+
+        function initSplash() {
+            const splash = document.getElementById('splash');
+            const wordEl = document.getElementById('splashWord');
+            if (localStorage.getItem(LS_WELCOMED)) { splash.classList.add('hidden'); return; }
+            const word = I18N[locale].splash;
+            const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            wordEl.innerHTML = word.split('').map((c, i) => `<span style="animation-delay:${i * 90}ms">${c}</span>`).join('');
+            splash.classList.remove('hidden');
+            let timer = null;
+            const dismiss = () => {
+                if (timer) clearTimeout(timer);
+                localStorage.setItem(LS_WELCOMED, '1');
+                splash.classList.add('hidden');
+                document.removeEventListener('keydown', onKey);
+            };
+            const onKey = (e) => { if (e.key === 'Escape') dismiss(); };
+            splash.addEventListener('click', dismiss, { once: true });
+            splash.addEventListener('touchstart', dismiss, { once: true, passive: true });
+            document.addEventListener('keydown', onKey);
+            timer = setTimeout(dismiss, reduced ? 400 : 2500);
+        }
+
         const myPeerId = 'peer_' + Math.random().toString(36).substring(2, 9);
-        const myColor = '#' + Math.floor(Math.random()*16777215).toString(16);
         document.getElementById('peer-display').innerText = myPeerId;
 
         const canvas = document.getElementById('canvas');
@@ -54,9 +217,7 @@
         let currentTool = 'select';
         let elements = new Map();
         let localLamport = 0;
-        let isDragging = false;
         let startX = 0, startY = 0;
-        let selectedId = null;
 
         function resize() {
             canvas.width = window.innerWidth;
@@ -67,21 +228,26 @@
 
         function setTool(tool) {
             currentTool = tool;
-            document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
-            event.target.classList.add('active');
+            document.querySelectorAll('.btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
         }
 
-        // WebSocket CRDT Connection
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(wsProtocol + '//' + window.location.host);
-
+        ws.onopen = () => {
+            connState = 'connected';
+            document.getElementById('status-dot').classList.remove('offline');
+            applyLocale();
+        };
+        ws.onclose = () => {
+            connState = 'offline';
+            document.getElementById('status-dot').classList.add('offline');
+            applyLocale();
+        };
         ws.onmessage = (event) => {
             const msg = JSON.parse(event.data);
             if (msg.type === 'SNAPSHOT') {
                 elements.clear();
-                msg.elements.forEach(el => {
-                    if (!el.tombstone) elements.set(el.id, el);
-                });
+                msg.elements.forEach(el => { if (!el.tombstone) elements.set(el.id, el); });
                 render();
             } else if (msg.type === 'OPERATION') {
                 applyRemoteOp(msg.operation);
@@ -89,62 +255,43 @@
         };
 
         function applyRemoteOp(op) {
-            if (op.type === 'DELETE') {
-                elements.delete(op.elementId);
-            } else if (op.payload) {
-                elements.set(op.elementId, { id: op.elementId, ...op.payload, clock: op.clock });
-            }
+            if (op.type === 'DELETE') elements.delete(op.elementId);
+            else if (op.payload) elements.set(op.elementId, { id: op.elementId, ...op.payload, clock: op.clock });
             render();
         }
 
         function broadcastOp(type, elementId, payload) {
             localLamport++;
-            const op = {
-                type,
-                elementId,
-                clock: { counter: localLamport, peerId: myPeerId },
-                payload
-            };
-            if (type === 'DELETE') {
-                elements.delete(elementId);
-            } else {
-                elements.set(elementId, { id: elementId, ...payload, clock: op.clock });
-            }
-            ws.send(JSON.stringify({ type: 'OPERATION', operation: op }));
+            const op = { type, elementId, clock: { counter: localLamport, peerId: myPeerId }, payload };
+            if (type === 'DELETE') elements.delete(elementId);
+            else elements.set(elementId, { id: elementId, ...payload, clock: op.clock });
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'OPERATION', operation: op }));
             render();
         }
 
         function render() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-            // Draw grid
-            ctx.strokeStyle = '#1e2633';
+            const gridColor = getComputedStyle(document.documentElement).getPropertyValue('--grid').trim() || '#ececec';
+            ctx.strokeStyle = gridColor;
             ctx.lineWidth = 1;
-            for (let x = 0; x < canvas.width; x += 40) {
-                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
-            }
-            for (let y = 0; y < canvas.height; y += 40) {
-                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
-            }
+            for (let x = 0; x < canvas.width; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+            for (let y = 0; y < canvas.height; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
 
-            // Draw CRDT elements
             elements.forEach(el => {
-                ctx.fillStyle = el.fill || '#3b82f6';
-                ctx.strokeStyle = el.stroke || '#1d4ed8';
+                ctx.fillStyle = el.fill || '#141414';
+                ctx.strokeStyle = el.stroke || '#565656';
                 ctx.lineWidth = 2;
-
                 if (el.type === 'rectangle' || el.type === 'sticky') {
                     ctx.fillRect(el.x, el.y, el.width, el.height);
                     ctx.strokeRect(el.x, el.y, el.width, el.height);
                 } else if (el.type === 'circle') {
                     ctx.beginPath();
-                    ctx.arc(el.x + el.width/2, el.y + el.height/2, el.width/2, 0, Math.PI * 2);
+                    ctx.arc(el.x + el.width / 2, el.y + el.height / 2, el.width / 2, 0, Math.PI * 2);
                     ctx.fill();
                     ctx.stroke();
                 }
-
                 if (el.text) {
-                    ctx.fillStyle = el.type === 'sticky' ? '#000000' : '#ffffff';
+                    ctx.fillStyle = el.type === 'sticky' ? '#141414' : '#ffffff';
                     ctx.font = '14px sans-serif';
                     ctx.fillText(el.text, el.x + 12, el.y + 28);
                 }
@@ -154,8 +301,6 @@
         canvas.addEventListener('mousedown', (e) => {
             startX = e.clientX;
             startY = e.clientY;
-            isDragging = true;
-
             if (currentTool !== 'select') {
                 const newId = 'elem_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
                 const isSticky = currentTool === 'sticky';
@@ -165,22 +310,21 @@
                     y: startY,
                     width: isSticky ? 160 : 140,
                     height: isSticky ? 120 : 90,
-                    fill: isSticky ? '#fef08a' : '#3b82f6',
-                    stroke: isSticky ? '#eab308' : '#1d4ed8',
-                    text: isSticky ? 'New Note' : 'CRDT Node',
+                    fill: isSticky ? '#fef08a' : '#27272a',
+                    stroke: isSticky ? '#ca8a04' : '#52525b',
+                    text: isSticky ? I18N[locale].newNote : I18N[locale].newNode,
                     zIndex: elements.size + 1
                 });
             }
         });
 
-        canvas.addEventListener('mouseup', () => { isDragging = false; });
-
         function clearCanvas() {
-            elements.forEach((el, id) => {
-                broadcastOp('DELETE', id, {});
-            });
+            elements.forEach((el, id) => { broadcastOp('DELETE', id, {}); });
         }
 
+        applyTheme(localStorage.getItem(LS_THEME) || 'light');
+        applyLocale();
+        initSplash();
         resize();
     </script>
 </body>
